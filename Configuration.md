@@ -1,6 +1,6 @@
 # Configuration
 
-All configuration is done through environment variables. The server loads them from files in the `secrets/` directory at startup — you never need to edit `config.py` directly.
+All configuration is done through environment variables. The servers load them from files in the `secrets/` directory at startup — you never need to edit `config.py` directly.
 
 ## How it works
 
@@ -11,66 +11,137 @@ secrets/credentials_local.env
 secrets/vars.env
 ```
 
-Each file is a plain `KEY=VALUE` list (lines starting with `#` are comments, blank lines are ignored). Variables already set in the shell environment take priority — `os.environ.setdefault` is used, so the files won't override an environment variable set by systemd.
+Each file is a plain `KEY=VALUE` list (lines starting with `#` are comments, blank lines are ignored). `os.environ.setdefault` is used, so:
+- a variable already set in the environment (e.g. `Environment=` in a systemd unit) always wins;
+- if the same key is in two files, the **first** file wins (`smtp.env` before `vars.env`).
+
+It doesn't matter much which file a setting is in. By convention mail settings go in `smtp.env` and everything else in `vars.env`. Commented samples of all of them are in `secrets_samples/`.
 
 ---
 
 ## Full variable reference
 
-### Server & network
+### Ports
+
+| Variable | Read by | Default | Description |
+|----------|---------|---------|-------------|
+| `HOST` | CDN | `0.0.0.0` | Interface the CDN binds to |
+| `HTTP_PORT` | CDN, **and** `server_http.py` | CDN: `63512`, front: `8080` | HTTP listen port |
+| `HTTPS_PORT` | CDN, **and** `server_https.py` | CDN: `64800`, front: `8443` | HTTPS listen port |
+| `CDN_INTERNAL_PORT` | CDN, `server_https.py` | `64799` | Loopback-only plain-HTTP port the front servers proxy to |
+| `CDN_HTTP_PORT` | `server_http.py` | `64799` | Same port as above, under the name `server_http.py` uses |
+| `SERVER_IP` | front servers | `0.0.0.0` | Interface the front servers bind to |
+| `SERVER_PORT`, `SSL_PORT` | front servers | — | Fallback names for the front servers' ports, only used when `HTTP_PORT` / `HTTPS_PORT` aren't set |
+
+> ⚠️ **Known issue:** the CDN and the front servers read the same
+> `HTTP_PORT` / `HTTPS_PORT` names, and every server loads `vars.env`. Setting
+> `HTTPS_PORT=64800` there makes `server_https.py` try to bind 64800 as well
+> and fail. Leave both unset and use the defaults (forward 80 → 8080 and
+> 443 → 8443), or set them per service with `Environment=` in the unit file.
+
+### Public URLs
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PUBLIC_DOMAIN` | `arseniusgen.uk.to` | Your public hostname. Used in generated URLs and emails. |
-| `HOST` | `0.0.0.0` | Interface to bind to. `0.0.0.0` listens on all interfaces. |
-| `HTTP_PORT` | `63512` | HTTP listen port. |
-| `HTTPS_PORT` | `64800` | HTTPS listen port. |
+| `PUBLIC_DOMAIN` | `arseniusgen.uk.to` | Your public hostname |
+| `PUBLIC_HTTPS_PORT` | `HTTPS_PORT` | Port browsers use; `443` adds no `:port` suffix to links |
+| `PUBLIC_BASE_URL` | `https://PUBLIC_DOMAIN[:PUBLIC_HTTPS_PORT]` | Base of every link in emails, share links and upload responses. Behind the reverse proxy set it to e.g. `https://fluxdrop.me` |
+| `HSTS_MAX_AGE` | `300` | HSTS `max-age` in seconds. Raise it (e.g. `31536000`) once HTTPS is confirmed working — browsers then refuse plain HTTP for that long |
 
 ### Paths
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SERVE_ROOT` | `/media/arsen/...` | Root of the CDN / media volume where user files live. Must be on a drive with enough space. |
-| `SERVE_DIRECTORY` | `/home/arsen/.../TestWeb` | Root of the static web files (HTML, JS, CSS). |
-| `UPLOAD_TMP_DIR` | `.upload_sessions` inside `SERVE_ROOT` | Temporary directory for chunked uploads. **Should be on the same filesystem as `SERVE_ROOT`** to make final `rename()` instant. Set this to a path outside `SERVE_ROOT` for better isolation — e.g. `/tmp/fluxdrop_upload_sessions`. |
-| `SECRETS_DIR` | `./secrets` | Directory containing all secret files. |
+| `SERVE_ROOT` | the author's media drive | Root of the storage volume where user files live (`FluxDrop/<user id>/…`) |
+| `SERVE_DIRECTORY` | the author's `…/site/TestWeb` | Root of the static web files |
+| `UPLOAD_TMP_DIR` | `/tmp/fluxdrop_upload_sessions` | Upload chunk buffer. On a **different drive** than `SERVE_ROOT` chunks go straight into the destination file; on the same drive they're buffered and copied at the end (slow on HDDs). Avoid a `/tmp` that's cleared on reboot |
+| `SECRETS_DIR` | `Web/secrets` | Directory with the secrets. Must be set in the environment, since the files are loaded from it |
+| `CDN_UPLOAD_DIR` | `secrets/CDN_uploads` | Shared CDN folder |
+| `CATBOX_UPLOAD_DIR` | `CB_uploads` | CatBox API uploads, inside `SERVE_ROOT` |
 
 ### Database & logs
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DB_FILE` | `secrets/fluxdrop_users.db` | SQLite database path. Keep this outside `SERVE_ROOT`. |
-| `AUDIT_LOG` | `secrets/audit.log` | Audit log path. |
-| `LOG_FILE_HTTP` | `.../logs.txt` | HTTP server log. |
-| `LOG_FILE_HTTPS` | `.../logsV2.txt` | HTTPS server log. |
-| `LOG_FILE_CDN` | `.../LogsCDN.txt` | CDN server log. |
+| `DB_FILE` | `secrets/fluxdrop_users.db` | SQLite database path (auto-created). Keep it on a local disk, outside `SERVE_ROOT` |
+| `AUDIT_LOG` | `secrets/audit.log` | Audit log path |
+| `BLACKLIST_FILE` | `secrets/blklst.txt` | IP blacklist, one IP per line |
+| `LOG_FILE_HTTP` | the author's `…/Web/logs.txt` | HTTP front server log |
+| `LOG_FILE_HTTPS` | the author's `…/Web/logsV2.txt` | HTTPS front server log |
+| `LOG_FILE_CDN` | the author's `…/Web/LogsCDN.txt` | CDN log |
+| `LOG_RETENTION_DAYS` | `90` | Logs rotate daily; this many days are kept. The Privacy Policy promises 90 — change both together |
+| `DEBUG_LOGGING` | `0` | `1` also logs routine static-file requests |
 
-### SSL
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `CERT_FILE` | `secrets/myCA.pem` | Path to TLS certificate (PEM). For Let's Encrypt, use `fullchain.pem`. |
-| `KEY_FILE` | `secrets/myCA.key` | Path to TLS private key (PEM). |
-
-### SMTP (email verification)
+### TLS
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SMTP_SERVER` | `smtp.gmail.com` | SMTP host. |
-| `SMTP_PORT` | `587` | SMTP port (587 = STARTTLS, 465 = SSL). |
-| `SMTP_SENDER_EMAIL` | *(empty)* | Sender address. If empty, email is simulated and the verification token is logged instead. |
-| `SMTP_SENDER_PASSWORD` | *(empty)* | SMTP password or app password. |
+| `CERT_FILE` | `secrets/myCA.pem` | TLS certificate (PEM). For Let's Encrypt, use `fullchain.pem` |
+| `KEY_FILE` | `secrets/myCA.key` | TLS private key (PEM) |
+| `WILDCARD_CERT_FILE` | `/etc/letsencrypt/live/cf-wildcard/fullchain.pem` | Wildcard certificate for subdomains, if you have one |
+| `WILDCARD_KEY_FILE` | `/etc/letsencrypt/live/cf-wildcard/privkey.pem` | Its key |
+
+### Email
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SMTP_SERVER` | `smtp.gmail.com` | SMTP host |
+| `SMTP_PORT` | `587` | `587` = STARTTLS, `465` = implicit TLS |
+| `SMTP_SENDER_EMAIL` | *(empty)* | Sender address. If empty, no mail is sent and verification links are written to the log (`EMAIL SIMULATION`) |
+| `SMTP_SENDER_PASSWORD` | *(empty)* | SMTP password, app password or API key |
+| `SMTP_USERNAME` | `SMTP_SENDER_EMAIL` | SMTP login, when it isn't the sender address (Resend, Brevo, Amazon SES…) |
+| `SMTP_SENDER_NAME` | `FluxDrop` | Name in the `From:` header |
+| `SMTP_REPLY_TO` | *(none)* | Where replies to automated mail go, e.g. `support@…` |
+| `CONTACT_EMAIL` | *(empty)* | Public contact address shown in the policies and on the report page |
+| `REPORT_NOTIFY_EMAIL` | `CONTACT_EMAIL` | Inbox for new content-report alerts |
 
 > **Gmail tip:** Use an [App Password](https://myaccount.google.com/apppasswords), not your Google account password. Enable 2FA first.
 
-### Uploads & quotas
+### Uploads, quotas & accounts
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `UPLOAD_CHUNK_SIZE` | `1048576` (1 MB) | Chunk size for the chunked upload protocol. |
-| `MAX_JSON_BODY` | `1048576` (1 MB) | Maximum size of any JSON request body. |
-| `MAX_SHARE_UPLOAD_BYTES` | `524288000` (500 MB) | Per-file size cap for anonymous share uploads. |
-| `MAX_UPLOAD_BYTES` | `10737418240` (10 GB) | Size cap for the legacy single-request upload endpoint. |
+| `UPLOAD_CHUNK_SIZE` | `1048576` (1 MB) | Chunk size for the chunked upload protocol |
+| `UPLOAD_SESSION_TTL` | `172800` (48 h) | Unfinished upload sessions older than this are purged |
+| `MAX_JSON_BODY` | `1048576` (1 MB) | Maximum size of any JSON request body |
+| `MAX_SHARE_UPLOAD_BYTES` | `524288000` (500 MB) | Per-file cap for anonymous share uploads |
+| `MAX_UPLOAD_BYTES` | `10737418240` (10 GB) | Cap for the legacy single-request upload endpoint |
+| `CATBOX_MAX_UPLOAD_BYTES` | `2147483648` (2 GB) | Cap for CatBox API uploads |
+| `CATBOX_API_ENABLED` | `1` | Kill switch for the CatBox API: `0` refuses all API requests (upload, delete) with 503; files already uploaded stay downloadable. `urlupload` is always refused |
+| `QUOTA_RESERVE_GB` | `20` | Disk space always kept free; uploads, copies and tar streams are refused below it |
+| `QUOTA_RESERVE_PCT` | `2` | Same, as % of the disk; the larger of the two is used |
+| `DOWNLOAD_TOKEN_TTL` | `3600` | Lifetime of download tokens, in seconds |
+| `DELETED_ACCOUNT_PURGE_DAYS` | `30` | Days a deleted account's files wait in `FluxDrop/.deleted_accounts/` before removal |
+
+Per-user quotas are dynamic (a fair share of the free space, 10–100 GB) unless
+an admin pins one in the admin panel.
+
+### Performance
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HTTPS_MAX_WORKERS` | `400` | HTTPS front server worker threads, created only when needed. Each keep-alive connection holds one for up to 45 s |
+
+### Background hash scanner
+
+Computes checksums of stored files in the background, inside a nightly window
+or whenever the server is idle.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `BG_SCAN_START_UTC`, `BG_SCAN_END_UTC` | `20`, `1` | Scan window in UTC hours (23:00–04:00 EEST) |
+| `BG_SCAN_RATE_BYTES` | `5242880` (5 MB/s) | Read throttle |
+| `BG_SCAN_READ_BUF` | `2097152` (2 MB) | Read buffer size |
+| `BG_SCAN_IDLE` | `1` | Also scan outside the window while the server is idle |
+| `BG_SCAN_IDLE_RESCAN_S` | `21600` (6 h) | Gap between idle passes |
+| `BG_SCAN_MAX_LOAD` | `0.5` | Pause while the 1-min load average per CPU core is above this |
+| `BG_SCAN_NICE` | `19` | `nice` level of the scanner |
+
+### Hardcoded (edit the code)
+
+- **Reverse-proxied hosts** (e.g. Immich): the `_HOST_PROXY` table near the top of `server_https.py`.
+- **Paths proxied to the CDN**: `_CDN_PROXY_PREFIXES` in `server_https.py` and `server_http.py`.
+- **Quota floor/ceiling** (10 / 100 GB): `config.py`.
 
 ---
 
@@ -78,12 +149,12 @@ Each file is a plain `KEY=VALUE` list (lines starting with `#` are comments, bla
 
 ```
 secrets/
-├── vars.env                  ← main config (domain, paths, ports)
-├── smtp.env                  ← SMTP credentials
+├── vars.env                  ← main config (domain, paths, everything non-mail)
+├── smtp.env                  ← SMTP credentials and contact addresses
 ├── credentials_local.env     ← any other local overrides
 ├── fluxdrop_users.db         ← SQLite database (auto-created)
 ├── audit.log                 ← audit log (auto-created)
-├── myCA.pem                  ← TLS certificate
+├── myCA.pem                  ← TLS certificate (if not using Let's Encrypt paths)
 ├── myCA.key                  ← TLS private key
 └── blklst.txt                ← IP blacklist (one IP per line)
 ```
@@ -97,12 +168,8 @@ Sample files are in `secrets_samples/` — copy and rename without the `.sample`
 ```env
 PUBLIC_DOMAIN=your-domain.example.com
 SERVE_ROOT=/srv/fluxdrop/cdn
-SERVE_DIRECTORY=/srv/fluxdrop/site/TestWeb
-UPLOAD_TMP_DIR=/tmp/fluxdrop_upload_sessions
-DB_FILE=/srv/fluxdrop/secrets/fluxdrop_users.db
-AUDIT_LOG=/srv/fluxdrop/secrets/audit.log
-HTTP_PORT=63512
-HTTPS_PORT=64800
+SERVE_DIRECTORY=/home/<your-user>/servers/self-host/site/TestWeb
+UPLOAD_TMP_DIR=/mnt/ssd/fluxdrop_upload_sessions
 CERT_FILE=/etc/letsencrypt/live/your-domain.example.com/fullchain.pem
 KEY_FILE=/etc/letsencrypt/live/your-domain.example.com/privkey.pem
 ```

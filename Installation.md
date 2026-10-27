@@ -6,13 +6,22 @@ Complete first-time setup from a clean server. If you're coming from a previous 
 
 ---
 
-## Step 1 — Clone the repository (building station)
+## Step 1 — Clone and build (building station)
 
-Do this on your **building station** (laptop/PC), not the server.
+Do this on your **building station** (laptop/PC), not the server. You need
+Node.js + npm (see [Prerequisites](Prerequisites)).
 ```bash
 git clone https://github.com/ArsenijN/server
-cd server/server/Web
+cd server
+npm install   # first time only
+./build.sh
 ```
+
+`build.sh` checks the locale files, regenerates the locale bundle, builds
+Tailwind CSS, syncs `server/build/src` → `server/TestWeb`, minifies the TestWeb
+JS/CSS (with source maps; `--no-minify` to skip) and pre-compresses text
+assets. Edit frontend files in `server/build/src` only — `TestWeb` is
+overwritten on every build.
 
 ---
 
@@ -30,24 +39,26 @@ sudo /usr/local/bin/python3.14 -m venv /opt/venvs/site_web
 source /opt/venvs/site_web/bin/activate
 ```
 
+Any path works — just update `ExecStart=` in the `.service` files to match.
+
 ---
 
-## Step 4 — Install Python dependencies (server)
+## Step 4 — Create required directories (server)
 
-Still on the server, inside the venv:
 ```bash
-pip install -r /path/to/server/Web/requirements.txt
+sudo mkdir -p /srv/fluxdrop/cdn               # SERVE_ROOT — user files
+sudo mkdir -p /mnt/ssd/fluxdrop_upload_sessions  # UPLOAD_TMP_DIR — ideally another drive
+sudo chown -R <your-user>:<your-user> /srv/fluxdrop /mnt/ssd/fluxdrop_upload_sessions
 ```
 
-Or deploy first (Step 7) and then install from the deployed path:
-```bash
-pip install -r /home/<user>/server/Web/requirements.txt
-```
+Replace `<your-user>` with the Linux user the services will run as. The site
+itself (`Web/`, `TestWeb/`, `services/`) is created by the first deploy under
+`REMOTE_SITE` (default `~/servers/self-host/site`).
 
-Core packages installed:
-- `bcrypt` — password hashing
-- `requests` — outbound HTTP (connectivity checks)
-- `werkzeug` — multipart form parsing (replaces deprecated `cgi` module)
+Put `UPLOAD_TMP_DIR` on a **different drive** than `SERVE_ROOT` if you can:
+chunks are then written straight into the destination file. On the same drive
+they're buffered and copied at the end, which is slow on an HDD. Avoid `/tmp`
+if it's cleared on reboot — unfinished uploads would be lost.
 
 ---
 
@@ -63,11 +74,10 @@ sudo certbot certonly --standalone \
 ```
 
 Certificates land in `/etc/letsencrypt/live/your-domain.example.com/`.
-
-Point the config to them via `secrets/vars.env`:
-```env
-CERT_FILE=/etc/letsencrypt/live/your-domain.example.com/fullchain.pem
-KEY_FILE=/etc/letsencrypt/live/your-domain.example.com/privkey.pem
+`privkey.pem` is root-only by default; let the service user read it:
+```bash
+sudo chmod 640 /etc/letsencrypt/live/your-domain.example.com/privkey.pem
+sudo chown root:<your-user> /etc/letsencrypt/live/your-domain.example.com/privkey.pem
 ```
 
 Set up auto-renewal:
@@ -77,7 +87,7 @@ sudo systemctl enable --now certbot.timer
 sudo certbot renew --dry-run
 ```
 
-After renewal, the server needs a restart to pick up the new cert. Add a deploy hook:
+After renewal, the servers need a restart to pick up the new cert. Add a deploy hook:
 ```bash
 sudo nano /etc/letsencrypt/renewal-hooks/deploy/restart-fluxdrop.sh
 ```
@@ -100,68 +110,68 @@ Browsers will show a security warning — this is expected with self-signed cert
 
 ---
 
-## Step 6 — Configure secrets
+## Step 6 — Deploy the code
 
-Create the secrets directory and fill in your values:
-```bash
-cd server/Web
-mkdir -p secrets
-cp secrets_samples/credentials_local.env.sample secrets/credentials_local.env
-cp secrets_samples/smtp.env.sample               secrets/smtp.env
-cp secrets_samples/blklst.txt.sample             secrets/blklst.txt
-```
-
-Edit `secrets/vars.env` (create it if it doesn't exist):
-```env
-PUBLIC_DOMAIN=your-domain.example.com
-SERVE_ROOT=/srv/fluxdrop/cdn
-SERVE_DIRECTORY=/srv/fluxdrop/site/TestWeb
-UPLOAD_TMP_DIR=/tmp/fluxdrop_upload_sessions
-HTTP_PORT=63512
-HTTPS_PORT=64800
-CERT_FILE=/etc/letsencrypt/live/your-domain.example.com/fullchain.pem
-KEY_FILE=/etc/letsencrypt/live/your-domain.example.com/privkey.pem
-DB_FILE=/srv/fluxdrop/secrets/fluxdrop_users.db
-AUDIT_LOG=/srv/fluxdrop/secrets/audit.log
-```
-
-See [Configuration](Configuration) for a full variable reference.
-
----
-
-## Step 7 — Create required directories (server)
-
-```bash
-sudo mkdir -p /srv/fluxdrop/cdn
-sudo mkdir -p /srv/fluxdrop/site/TestWeb
-sudo mkdir -p /tmp/fluxdrop_upload_sessions
-sudo mkdir -p /srv/fluxdrop/secrets
-sudo chown -R <your-user>:<your-user> /srv/fluxdrop
-```
-
-Replace `<your-user>` with the Linux user the server will run as.
-
----
-
-## Step 8 — Deploy the code
-
-From your **building station**:
+Set up `deploy.env` first — see [Deployment](Deployment). Then, from your
+**building station**:
 ```bash
 ./sync_to_server.sh
 ```
 
-If this is your first time, set up `sync_to_server.sh` first — see [Deployment](Deployment).
+The services aren't installed yet, so the restart at the end of the script
+fails on the first run — that's expected.
 
 ---
 
-## Step 9 — Install systemd services (server)
+## Step 7 — Configure secrets (server)
+
+Secrets live in `Web/secrets/`, which git ignores and deploys never overwrite.
+```bash
+cd ~/servers/self-host/site/Web     # your REMOTE_SITE/Web
+mkdir -p secrets
+cp secrets_samples/vars.env.sample              secrets/vars.env
+cp secrets_samples/smtp.env.sample              secrets/smtp.env
+cp secrets_samples/credentials_local.env.sample secrets/credentials_local.env
+cp secrets_samples/blklst.txt.sample            secrets/blklst.txt
+chmod 700 secrets
+```
+
+Edit `secrets/vars.env`:
+```env
+PUBLIC_DOMAIN=your-domain.example.com
+SERVE_ROOT=/srv/fluxdrop/cdn
+SERVE_DIRECTORY=/home/<your-user>/servers/self-host/site/TestWeb
+UPLOAD_TMP_DIR=/mnt/ssd/fluxdrop_upload_sessions
+CERT_FILE=/etc/letsencrypt/live/your-domain.example.com/fullchain.pem
+KEY_FILE=/etc/letsencrypt/live/your-domain.example.com/privkey.pem
+```
+
+> **Don't set `HTTP_PORT` / `HTTPS_PORT` in `vars.env`** unless you know you
+> need to: the CDN *and* the HTTP/HTTPS front servers read those same names,
+> so a value there makes both try to bind the same port. See
+> [Configuration → Ports](Configuration#ports).
+
+Fill in `secrets/smtp.env` if you want real email (otherwise verification
+links are written to the log). See [Configuration](Configuration) for every
+variable.
+
+Install the Python dependencies from the deployed copy:
+```bash
+source /opt/venvs/site_web/bin/activate
+pip install -r requirements.txt
+```
+
+---
+
+## Step 8 — Install systemd services (server)
 
 ```bash
-# Edit the service files to match your user and paths BEFORE copying
-nano ../services/webserver-cdn.service
-# Change: User=, WorkingDirectory=, ExecStart= to your actual values
+cd ~/servers/self-host/site/services
+# Edit the service files to match your user and paths BEFORE copying:
+#   User=, WorkingDirectory=, ExecStart=, Environment=OPENSSL_CONF=
+nano webserver-cdn.service webserver-https.service webserver-http.service
 
-sudo cp ../services/*.service /etc/systemd/system/
+sudo cp webserver-*.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now webserver-cdn webserver-https webserver-http
 ```
@@ -172,32 +182,37 @@ sudo systemctl status webserver-cdn
 journalctl -u webserver-cdn -f
 ```
 
+Forward ports 80 and 443 on your router/firewall to the front servers
+(`server_http.py` defaults to 8080, `server_https.py` to 8443).
+
 ---
 
-## Step 10 — Create the first admin user
+## Step 9 — Create the first admin user
 
-The server has no built-in sign-up bypass for admins. Register normally through the web UI, then promote via the database:
+There's no built-in admin sign-up. Register normally through the web UI, then promote via the database:
 
 ```bash
-source /opt/venvs/site_web/bin/activate
-cd /path/to/server/Web
-
-# 1. Register via the browser at https://your-domain/fluxdrop_pp/
-# 2. Verify your email (check logs if SMTP isn't set up yet — the token is printed there)
+# 1. Register at https://your-domain/fluxdrop_pp/
+# 2. Open the verification link from the email and press "Verify my account".
+#    Without SMTP, the link is in the log:
+journalctl -u webserver-cdn | grep "EMAIL SIMULATION" | tail -1
 # 3. Promote to admin:
-sqlite3 $DB_FILE "UPDATE users SET is_admin = 1 WHERE username = 'your_username';"
+sqlite3 ~/servers/self-host/site/Web/secrets/fluxdrop_users.db \
+  "UPDATE users SET is_admin = 1 WHERE username = 'your_username';"
+```
 
-# Verify:
-sqlite3 $DB_FILE "SELECT id, username, is_admin FROM users;"
+Check the result with the helper (from `Web/`, venv active):
+```bash
+python .helper-list_users.py
 ```
 
 ---
 
-## Step 11 — Verify the installation
+## Step 10 — Verify the installation
 
 1. Open `https://your-domain/status` — all indicators should be green
 2. Open `https://your-domain/fluxdrop_pp/` — you should see the FluxDrop UI
-3. Log in with your admin account
+3. Log in with your admin account; the admin panel is in the profile menu
 4. Upload a small test file and download it back
 
 If anything is wrong, see [Troubleshooting](Troubleshooting).

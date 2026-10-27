@@ -10,7 +10,7 @@
 
 ### Building station (your laptop / dev PC)
 - Linux preferred; Windows works via WSL or Git Bash
-- `git`, `rsync`, `ssh` installed
+- `git`, `rsync`, `ssh`, Node.js + npm installed
 - A local clone of the repository
 
 ### Domain & SSL
@@ -40,9 +40,9 @@ sudo apt install -y \
 #### 2. Download and extract
 ```bash
 cd /usr/local/src
-sudo wget https://www.python.org/ftp/python/3.14.2/Python-3.14.2.tar.xz
-sudo tar -xf Python-3.14.2.tar.xz
-cd Python-3.14.2
+sudo wget https://www.python.org/ftp/python/3.14.3/Python-3.14.3.tar.xz
+sudo tar -xf Python-3.14.3.tar.xz
+cd Python-3.14.3
 ```
 
 #### 3. Configure and compile
@@ -65,10 +65,10 @@ sudo make altinstall
 
 #### 5. Verify
 ```bash
-/usr/local/bin/python3.14 --version   # → Python 3.14.2
+/usr/local/bin/python3.14 --version   # → Python 3.14.3
 ```
 
-To upgrade later (e.g. to 3.14.3), repeat steps 2–4 with the new tarball, then recreate the venv:
+The server is developed and tested on 3.14.3. To upgrade later, repeat steps 2–4 with the new tarball, then recreate the venv:
 ```bash
 sudo rm -rf /opt/venvs/site_web
 sudo /usr/local/bin/python3.14 -m venv /opt/venvs/site_web
@@ -104,18 +104,36 @@ deactivate         # when done
 
 ## Other dependencies
 
-### ImageMagick (required for email icon embedding)
+### libavif (optional, server)
+Avatars are converted with Pillow. With libavif installed they're saved as
+AVIF; without it Pillow falls back to WebP, then JPEG.
 ```bash
-sudo apt install imagemagick libmagickwand-dev
+sudo apt install libavif-dev
 ```
 
-### Node.js + npm (only needed if you modify the frontend CSS)
+> ImageMagick is **no longer needed**. The verification email's icon is now
+> extracted with Pillow; `wand` is still listed in `requirements.txt` but
+> nothing imports it.
+
+### Node.js + npm (building station)
+Needed for `build.sh`: Tailwind CSS, the locale bundle and esbuild
+minification.
 ```bash
 # Install via nvm (preferred) or the system package
 curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo bash -
 sudo apt install nodejs
+# then, once, in the repo root:
+npm install
 ```
-Tailwind CSS is rebuilt on the building station, not on the server.
+The frontend is built on the building station, not on the server.
+
+### brotli (optional, building station)
+If the `brotli` tool is installed, `build.sh` writes `.br` copies of text
+assets next to the `.gz` ones, and the servers send them to browsers that
+accept Brotli.
+```bash
+sudo apt install brotli
+```
 
 ---
 
