@@ -112,8 +112,8 @@ sudo apt install libavif-dev
 ```
 
 > ImageMagick is **no longer needed**. The verification email's icon is now
-> extracted with Pillow; `wand` is still listed in `requirements.txt` but
-> nothing imports it.
+> extracted with Pillow, and `wand` was removed from `requirements.txt`
+> (V0.22.0.6). An old venv can drop it with `pip uninstall wand requests`.
 
 ### Node.js + npm (building station)
 Needed for `build.sh`: Tailwind CSS, the locale bundle and esbuild

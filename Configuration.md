@@ -26,18 +26,19 @@ It doesn't matter much which file a setting is in. By convention mail settings g
 | Variable | Read by | Default | Description |
 |----------|---------|---------|-------------|
 | `HOST` | CDN | `0.0.0.0` | Interface the CDN binds to |
-| `HTTP_PORT` | CDN, **and** `server_http.py` | CDN: `63512`, front: `8080` | HTTP listen port |
-| `HTTPS_PORT` | CDN, **and** `server_https.py` | CDN: `64800`, front: `8443` | HTTPS listen port |
+| `HTTP_PORT` | CDN (front: fallback) | `63512` | CDN HTTP listen port |
+| `HTTPS_PORT` | CDN (front: fallback) | `64800` | CDN HTTPS listen port |
+| `FRONT_HTTP_PORT` | `server_http.py` | `8080` | Front HTTP listen port (V0.22.0.6+) |
+| `FRONT_HTTPS_PORT` | `server_https.py` | `8443` | Front HTTPS listen port (V0.22.0.6+) |
 | `CDN_INTERNAL_PORT` | CDN, `server_https.py` | `64799` | Loopback-only plain-HTTP port the front servers proxy to |
 | `CDN_HTTP_PORT` | `server_http.py` | `64799` | Same port as above, under the name `server_http.py` uses |
 | `SERVER_IP` | front servers | `0.0.0.0` | Interface the front servers bind to |
-| `SERVER_PORT`, `SSL_PORT` | front servers | — | Fallback names for the front servers' ports, only used when `HTTP_PORT` / `HTTPS_PORT` aren't set |
+| `SERVER_PORT`, `SSL_PORT` | front servers | — | Older fallback names for the front servers' ports |
 
-> ⚠️ **Known issue:** the CDN and the front servers read the same
-> `HTTP_PORT` / `HTTPS_PORT` names, and every server loads `vars.env`. Setting
-> `HTTPS_PORT=64800` there makes `server_https.py` try to bind 64800 as well
-> and fail. Leave both unset and use the defaults (forward 80 → 8080 and
-> 443 → 8443), or set them per service with `Environment=` in the unit file.
+> ⚠️ The front servers fall back to `HTTP_PORT` / `HTTPS_PORT` when the
+> `FRONT_` names aren't set, and every server loads `vars.env`. So setting
+> only `HTTPS_PORT=64800` there makes `server_https.py` try to bind 64800 as
+> well and fail. Set the `FRONT_` names whenever you set the CDN ones.
 
 ### Public URLs
 
@@ -112,6 +113,7 @@ It doesn't matter much which file a setting is in. By convention mail settings g
 | `QUOTA_RESERVE_PCT` | `2` | Same, as % of the disk; the larger of the two is used |
 | `DOWNLOAD_TOKEN_TTL` | `3600` | Lifetime of download tokens, in seconds |
 | `DELETED_ACCOUNT_PURGE_DAYS` | `30` | Days a deleted account's files wait in `FluxDrop/.deleted_accounts/` before removal |
+| `ZIP_JOB_IDLE_STOP` | `20` | Seconds without a status poll before a ZIP folder download stops hashing; it continues when polled again |
 
 Per-user quotas are dynamic (a fair share of the free space, 10–100 GB) unless
 an admin pins one in the admin panel.
@@ -121,6 +123,22 @@ an admin pins one in the admin panel.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HTTPS_MAX_WORKERS` | `400` | HTTPS front server worker threads, created only when needed. Each keep-alive connection holds one for up to 45 s |
+
+### Archive preview
+
+The file list shown when previewing a `.zip` / `.tar` / `.tar.gz`. Listings
+are cached on disk, outside user quotas. A `.tar(.gz)` has no index, so a
+low-priority background worker reads it once (also right after it's
+uploaded) while the preview shows progress. Past a limit the list is shown
+truncated.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ARCHIVE_TREE_CACHE_DIR` | `secrets/archive_tree_cache` | Where listings are cached |
+| `ARCHIVE_TREE_MAX_ENTRIES` | `20000` | Entries listed per archive |
+| `ARCHIVE_TREE_MAX_SECONDS` | `900` | Time limit per `.tar(.gz)` |
+| `ARCHIVE_TREE_MAX_RATIO` | `200` | Stop when decompressed/compressed exceeds this (zip bombs) |
+| `ARCHIVE_TREE_CACHE_KEEP` | `500` | Most recently used listings kept |
 
 ### Background hash scanner
 

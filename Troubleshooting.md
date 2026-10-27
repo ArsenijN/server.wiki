@@ -21,7 +21,7 @@ The drive containing `DB_FILE` is unmounted or the directory doesn't exist.
 ls -la ~/servers/self-host/site/Web/secrets/
 ```
 
-### `ModuleNotFoundError: No module named 'bcrypt'` (or `werkzeug`, `PIL`, `requests`)
+### `ModuleNotFoundError: No module named 'bcrypt'` (or `werkzeug`, `PIL`)
 The server is running with the wrong Python, or the requirements weren't installed into the venv.
 ```bash
 # Check what Python the service uses
