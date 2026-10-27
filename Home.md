@@ -2,7 +2,7 @@
 
 Welcome! This wiki covers everything you need to get the server running, keep it updated, and manage it day-to-day.
 
-*Last checked against the code: V0.21.1.21 (October 2026).*
+*Last checked against the code: V0.22.0 (October 2026).*
 
 ## Pages
 
